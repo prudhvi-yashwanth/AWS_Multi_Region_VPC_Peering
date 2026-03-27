@@ -1,0 +1,59 @@
+# Local .terraform directories (downloaded provider plugins and modules)
+.terraform/
+.terraform.lock.hcl
+# Terraform state files (can contain sensitive data)
+*.tfstate
+*.tfstate.*
+
+# Terraform lock file (can be committed if you want to lock provider versions, but not sensitive)
+# .terraform.lock.hcl  # uncomment if you want to ignore it
+
+# Crash log files
+crash.log
+crash.*.log
+
+# Override files (may contain secrets or local overrides)
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Variable files that may contain secrets (e.g., passwords, access keys)
+*.tfvars
+*.tfvars.json
+*.auto.tfvars
+*.auto.tfvars.json
+
+# Ignore any files with sensitive extensions
+*.pem
+*.key
+*.p12
+*.pfx
+*.secret
+
+# Environment files (if you use them)
+.env
+.env.*
+
+# Terraform plan files (can contain secrets)
+tfplan
+*.plan
+
+# Ignore the backend configuration if it contains secrets (but you can commit if using secure references)
+# backend.tf  # usually safe to commit, but be careful if it includes access keys
+
+# Your AWS credentials file (if you accidentally place it in the project)
+.aws/
+credentials
+config
+
+# Ignore any files that might contain access keys or tokens
+*access_key*
+*secret_key*
+*password*
+*private*
+
+.DS_Store
+.vscode/
+.idea/
+*.log
