@@ -1,6 +1,8 @@
-###################################
-# VPCs (with explicit AZ)
-###################################
+# ---------------------------------------------------------------------------------------------------------------------
+# 1. VPCs (with explicit Availability Zones)
+#    Creates three VPCs in different regions, each with one private subnet.
+#    DNS support and hostnames are enabled for SSM endpoints.
+# ---------------------------------------------------------------------------------------------------------------------
 module "vpc_us" {
   source = "./modules/vpc"
   providers = { aws = aws.us }
@@ -8,7 +10,7 @@ module "vpc_us" {
   cidr_block         = "10.0.0.0/16"
   subnet_cidr        = "10.0.1.0/24"
   name               = "vpc-us"
-  availability_zone  = "us-east-1a"   # pick AZ that supports t3.micro
+  availability_zone  = "us-east-1a"   # Choose an AZ that supports t3.micro
 }
 
 module "vpc_uk" {
@@ -31,9 +33,11 @@ module "vpc_india" {
   availability_zone  = "ap-south-1a"
 }
 
-###################################
-# EC2
-###################################
+# ---------------------------------------------------------------------------------------------------------------------
+# 2. EC2 Instances
+#    Launches one EC2 instance per region in the private subnet.
+#    Each instance has an IAM role for SSM and a security group allowing ICMP.
+# ---------------------------------------------------------------------------------------------------------------------
 module "ec2_us" {
   source = "./modules/ec2"
   providers = { aws = aws.us }
@@ -61,9 +65,11 @@ module "ec2_india" {
   name      = "ec2-india"
 }
 
-###################################
-# SSM Endpoints
-###################################
+# ---------------------------------------------------------------------------------------------------------------------
+# 3. SSM VPC Endpoints
+#    Creates interface endpoints for SSM, EC2Messages, and SSMMessages in each VPC.
+#    Private DNS is enabled so the instance can reach the services via their standard hostnames.
+# ---------------------------------------------------------------------------------------------------------------------
 module "ssm_us" {
   source = "./modules/vpc_endpoints"
   providers = { aws = aws.us }
@@ -91,9 +97,11 @@ module "ssm_india" {
   region    = "ap-south-1"
 }
 
-###################################
-# TGW
-###################################
+# ---------------------------------------------------------------------------------------------------------------------
+# 4. Transit Gateways (TGWs)
+#    Creates a TGW per region with default route table association/propagation disabled.
+#    This gives us full control over routing.
+# ---------------------------------------------------------------------------------------------------------------------
 module "tgw_us" {
   source = "./modules/tgw"
   providers = { aws = aws.us }
@@ -112,9 +120,11 @@ module "tgw_india" {
   name = "tgw-india"
 }
 
-###################################
-# Attachments
-###################################
+# ---------------------------------------------------------------------------------------------------------------------
+# 5. VPC Attachments to TGWs
+#    Attaches each VPC to its regional TGW using the private subnet.
+#    This creates a network link between the VPC and the TGW.
+# ---------------------------------------------------------------------------------------------------------------------
 module "attach_us" {
   source = "./modules/tgw_attachment"
   providers = { aws = aws.us }
@@ -145,9 +155,11 @@ module "attach_india" {
   name      = "attach-india"
 }
 
-###################################
-# Peering
-###################################
+# ---------------------------------------------------------------------------------------------------------------------
+# 6. TGW Peering (Requests)
+#    Creates cross‑region peering attachments from the US TGW to UK and India.
+#    The attachments start in "pendingAcceptance" state.
+# ---------------------------------------------------------------------------------------------------------------------
 module "tgw_peering_us_uk" {
   source = "./modules/tgw_peering"
   providers = { aws = aws.us }
@@ -168,9 +180,11 @@ module "tgw_peering_us_india" {
   name        = "us-india"
 }
 
-###################################
-# Accept Peering
-###################################
+# ---------------------------------------------------------------------------------------------------------------------
+# 7. Accept Peering Requests
+#    Accepts the peering requests in the peer regions using the correct provider.
+#    After acceptance, the peering becomes "available".
+# ---------------------------------------------------------------------------------------------------------------------
 resource "aws_ec2_transit_gateway_peering_attachment_accepter" "us_uk_accept" {
   provider = aws.uk
   transit_gateway_attachment_id = module.tgw_peering_us_uk.peering_id
@@ -181,9 +195,11 @@ resource "aws_ec2_transit_gateway_peering_attachment_accepter" "us_india_accept"
   transit_gateway_attachment_id = module.tgw_peering_us_india.peering_id
 }
 
-###################################
-# Wait for all TGW attachments to become available
-###################################
+# ---------------------------------------------------------------------------------------------------------------------
+# 8. Wait for Attachments to Become Available
+#    All VPC attachments and peering acceptors must be fully ready before we add routes.
+#    This sleep prevents "IncorrectState" errors.
+# ---------------------------------------------------------------------------------------------------------------------
 resource "time_sleep" "wait_for_tgw_attachments" {
   depends_on = [
     module.attach_us,
@@ -195,9 +211,10 @@ resource "time_sleep" "wait_for_tgw_attachments" {
   create_duration = "30s"
 }
 
-###################################
-# VPC ROUTES
-###################################
+# ---------------------------------------------------------------------------------------------------------------------
+# 9. VPC Route Tables – Add Routes to Remote VPCs via Local TGW
+#    These routes tell the VPC to send traffic for other VPC CIDRs to the Transit Gateway.
+# ---------------------------------------------------------------------------------------------------------------------
 resource "aws_route" "us_to_uk" {
   provider = aws.us
   route_table_id = module.vpc_us.route_table_id
@@ -230,7 +247,7 @@ resource "aws_route" "india_to_us" {
   depends_on = [time_sleep.wait_for_tgw_attachments]
 }
 
-# UK to India (via US hub)
+# Additional routes to enable UK ↔ India communication via the US hub
 resource "aws_route" "uk_to_india" {
   provider = aws.uk
   route_table_id = module.vpc_uk.route_table_id
@@ -239,7 +256,6 @@ resource "aws_route" "uk_to_india" {
   depends_on = [time_sleep.wait_for_tgw_attachments]
 }
 
-# India to UK (via US hub)
 resource "aws_route" "india_to_uk" {
   provider = aws.india
   route_table_id = module.vpc_india.route_table_id
@@ -248,9 +264,10 @@ resource "aws_route" "india_to_uk" {
   depends_on = [time_sleep.wait_for_tgw_attachments]
 }
 
-###################################
-# TGW ROUTE TABLES
-###################################
+# ---------------------------------------------------------------------------------------------------------------------
+# 10. TGW Custom Route Tables
+#     We create one custom route table per TGW (instead of using the default) for fine‑grained control.
+# ---------------------------------------------------------------------------------------------------------------------
 resource "aws_ec2_transit_gateway_route_table" "us_rt" {
   provider = aws.us
   transit_gateway_id = module.tgw_us.tgw_id
@@ -269,9 +286,10 @@ resource "aws_ec2_transit_gateway_route_table" "india_rt" {
   depends_on = [time_sleep.wait_for_tgw_attachments]
 }
 
-###################################
-# TGW ROUTES
-###################################
+# ---------------------------------------------------------------------------------------------------------------------
+# 11. TGW Static Routes
+#     These routes tell the TGW how to reach remote VPCs via the peering attachments.
+# ---------------------------------------------------------------------------------------------------------------------
 resource "aws_ec2_transit_gateway_route" "us_to_uk" {
   provider = aws.us
   transit_gateway_route_table_id = aws_ec2_transit_gateway_route_table.us_rt.id
@@ -304,7 +322,7 @@ resource "aws_ec2_transit_gateway_route" "india_to_us" {
   depends_on = [time_sleep.wait_for_tgw_attachments]
 }
 
-# UK → India via US hub
+# Routes for UK ↔ India via the US hub (transit through US TGW)
 resource "aws_ec2_transit_gateway_route" "uk_to_india_via_us" {
   provider = aws.uk
   transit_gateway_route_table_id = aws_ec2_transit_gateway_route_table.uk_rt.id
@@ -313,7 +331,6 @@ resource "aws_ec2_transit_gateway_route" "uk_to_india_via_us" {
   depends_on = [time_sleep.wait_for_tgw_attachments]
 }
 
-# India → UK via US hub
 resource "aws_ec2_transit_gateway_route" "india_to_uk_via_us" {
   provider = aws.india
   transit_gateway_route_table_id = aws_ec2_transit_gateway_route_table.india_rt.id
@@ -322,9 +339,10 @@ resource "aws_ec2_transit_gateway_route" "india_to_uk_via_us" {
   depends_on = [time_sleep.wait_for_tgw_attachments]
 }
 
-###################################
-# TGW ASSOCIATIONS (VPC attachments)
-###################################
+# ---------------------------------------------------------------------------------------------------------------------
+# 12. TGW Route Table Associations (VPC attachments)
+#     Each VPC attachment must be associated with the TGW’s route table so that packets from the VPC use that table.
+# ---------------------------------------------------------------------------------------------------------------------
 resource "aws_ec2_transit_gateway_route_table_association" "us_assoc" {
   provider = aws.us
   transit_gateway_attachment_id = module.attach_us.attachment_id
@@ -346,9 +364,11 @@ resource "aws_ec2_transit_gateway_route_table_association" "india_assoc" {
   depends_on = [time_sleep.wait_for_tgw_attachments]
 }
 
-###################################
-# TGW PROPAGATIONS (optional, but added for completeness)
-###################################
+# ---------------------------------------------------------------------------------------------------------------------
+# 13. TGW Route Table Propagations (Optional)
+#     Propagations allow routes from VPC attachments to be automatically added to the TGW route table.
+#     We include them for completeness, but they are not strictly required because we use static routes.
+# ---------------------------------------------------------------------------------------------------------------------
 resource "aws_ec2_transit_gateway_route_table_propagation" "us_prop" {
   provider = aws.us
   transit_gateway_attachment_id  = module.attach_us.attachment_id
@@ -370,9 +390,11 @@ resource "aws_ec2_transit_gateway_route_table_propagation" "india_prop" {
   depends_on = [time_sleep.wait_for_tgw_attachments]
 }
 
-###################################
-# TGW ROUTE TABLE ASSOCIATIONS (Peering attachments)
-###################################
+# ---------------------------------------------------------------------------------------------------------------------
+# 14. TGW Route Table Associations (Peering attachments)
+#     These are crucial – they allow packets that arrive via a peering attachment to be routed using the TGW route table.
+#     Without these, traffic from the peered TGW would be dropped.
+# ---------------------------------------------------------------------------------------------------------------------
 resource "aws_ec2_transit_gateway_route_table_association" "us_peering_uk" {
   provider = aws.us
   transit_gateway_attachment_id  = module.tgw_peering_us_uk.peering_id
